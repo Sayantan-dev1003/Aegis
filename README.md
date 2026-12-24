@@ -4,7 +4,7 @@
 
 **Production-Grade Event-Driven Fraud Detection Pipeline**
 
-> Built for high-throughput, sub-millisecond scoring with end-to-end observability. Every transaction flows through a durable **Apache Kafka** pipeline, gets scored by an **XGBoost ML** model with **SHAP explainability**, and surfaces on a live analyst dashboard in real time via **WebSocket** — monitored with **OpenTelemetry**, **Prometheus**, and **Grafana** across all microservices.
+> See [measured API and decision latency](#23-performance-benchmarks) for local test results. Every transaction flows through a durable **Apache Kafka** pipeline, gets scored by an **XGBoost ML** model with **SHAP explainability**, and surfaces on a live analyst dashboard in real time via **WebSocket** — monitored with **OpenTelemetry**, **Prometheus**, and **Grafana** across all microservices.
 
 <br />
 
@@ -46,7 +46,7 @@ Financial institutions process millions of transactions per second across card n
 
 ### The Real Engineering Problem
 
-> **Detect anomalous transaction sequences in real-time (sub-100ms end-to-end)**, with calibrated confidence scores and per-prediction explainability, while maintaining a false-positive rate low enough that legitimate customers are not disrupted — all in a system that survives service failures **without losing a single event**.
+> **Detect anomalous transaction sequences in real-time**, with calibrated confidence scores and per-prediction explainability, while maintaining a false-positive rate low enough that legitimate customers are not disrupted — all in a system that survives service failures **without losing a single event**.
 
 ---
 
@@ -61,9 +61,9 @@ An event-driven, three-service architecture where every transaction flows throug
 | **Next.js Dashboard** | **Next.js 16** | Analyst-facing TypeScript web application. Connects via native WebSocket for live flagged transaction feeds, displays SHAP feature-weight charts, and supports manual review actions with RBAC. |
 
 > [!IMPORTANT]
-> **Key Design Guarantees:**
-> 1. **Sub-5ms Ingestion Guarantee:** The ingestor endpoint always responds in under **5ms** — it never blocks on ML inference.
-> 2. **Zero Event Loss:** The Transactional Outbox Pattern guarantees that even if the API server crashes immediately after writing to the database, the event is preserved and published to Kafka upon recovery.
+> **Key design choices**
+> 1. **Asynchronous scoring.** The API acknowledges a committed transaction before ML scoring finishes.
+> 2. **Durable outbox.** The transaction and its event commit together. Pending events can be retried after a process restart.
 > 3. **Full-Stack Observability:** OpenTelemetry trace contexts (`traceparent` headers) are injected into Kafka message headers, allowing seamless distributed tracing across Go, Python, and Next.js in Jaeger and Grafana.
 
 ---
@@ -76,7 +76,7 @@ Aegis delivers a complete, production-grade feature set organized across five co
 
 | Feature | Description |
 |---|---|
-| **High-Throughput Webhook Ingestor** | REST webhook endpoint (`POST /api/v1/ingest/transactions`) simulating real-time bank core systems with a guaranteed **`<5ms` response SLA**. |
+| **High-Throughput Webhook Ingestor** | REST webhook endpoint (`POST /api/v1/ingest/transactions`) simulating real-time bank core systems with asynchronous scoring. |
 | **Synchronous Rule Evaluation** | Immediately evaluates incoming transactions against deterministic rules for real-time routing (block, flag, or pass) within the same DB transaction. |
 | **Transactional Outbox & Parallel Relay** | Eliminates dual-write bugs by writing an outbox event atomically. Unconditionally relays *every* transaction to Kafka, ensuring rules and ML run in parallel. |
 | **Dead-Letter Queue (DLQ) Resilience** | Transactions failing ML scoring after 3 exponential backoff retries are published to `transactions.dlq` for admin inspection and replay. |
@@ -87,7 +87,7 @@ Aegis delivers a complete, production-grade feature set organized across five co
 | Feature | Description |
 |---|---|
 | **Parallel ML Risk Enrichment** | The ML worker scores every transaction (even rule-blocked ones) to eliminate selection-bias, enrich queued cases, and prioritize analyst worklists highest-risk-first. |
-| **Real-Time XGBoost Inference** | Sub-10ms classification inference utilizing engineered transaction velocity, frequency, and behavioral aggregations. |
+| **Real-Time XGBoost Inference** | Classification inference utilizing engineered transaction velocity, frequency, and behavioral aggregations. |
 | **Continuous Confidence Scoring** | Fraud probability is displayed as a continuous probability (`0.00` to `1.00`) instead of a binary threshold flag. |
 | **SHAP (`TreeExplainer`) Explainability** | Every scored transaction computes exact Shapley Additive Explanations, showing analysts the precise positive and negative feature contribution weights. |
 | **Model Artifact Versioning** | Each `fraud_result` record stores the exact model version ID, enabling rigorous A/B testing, model drift auditing, and reproducibility. |
@@ -108,7 +108,7 @@ Aegis delivers a complete, production-grade feature set organized across five co
 | Feature | Description |
 |---|---|
 | **Block Audit Sampling** | A continuous feedback loop that pushes a subset of auto-blocked transactions into an audit queue, allowing humans to catch false positives and tune aggressive rules. |
-| **Redis Token-Bucket Rate Limiting** | Per-API-key token-bucket limiter on the ingestor endpoint returning `429 Too Many Requests` with RFC-compliant `Retry-After` headers. |
+| **Redis rate limiting** | Fixed window of 1,000 ingest requests per minute per API key. |
 | **Runtime-Configurable Thresholds** | Admin UI to update rule thresholds and configs live in PostgreSQL + Redis cache without service redeployments. |
 | **Immutable Audit Logging** | Every analyst review decision, SLA breach, and threshold modification is logged with timestamp, analyst UUID, and originating IP address. |
 | **Strict API Versioning** | All backend endpoints are structured under `/api/v1/`, ensuring seamless backward compatibility for future client integrations. |
@@ -133,7 +133,7 @@ Aegis delivers a complete, production-grade feature set organized across five co
 | **Analyst Dashboard** | **Next.js 16** | `React 19`, `TypeScript 5`, `Next.js 16 (App Router)`, `Tailwind CSS`, `shadcn/ui`, `Lucide Icons`, `React Query / TanStack Query` (state & caching), `Recharts` (charts), native browser `WebSocket` client. |
 | **Message Broker** | **Apache Kafka 7.5.0** <br /> *(Zookeeper 7.5.0)* | Highly durable, partitioned event streaming across `transactions.raw`, `transactions.scored`, and `transactions.dlq`. Supports horizontal ML worker scaling via consumer groups. |
 | **Primary Database** | **PostgreSQL 15-alpine** | ACID-compliant relational database for transactions, outbox events, fraud results, analyst reviews, immutable audit logs, model versions, and system configurations. |
-| **In-Memory Cache** | **Redis 7-alpine** | Sub-millisecond token-bucket rate limiting, account velocity counters (sorted sets), user session storage, and runtime configuration caching. |
+| **In-Memory Cache** | **Redis 7-alpine** | Fixed-window rate limiting, account velocity counters (sorted sets), user session storage, and runtime configuration caching. |
 | **Distributed Tracing** | **OpenTelemetry + Jaeger 1.57** | Full-stack distributed trace collection and visualization across Go HTTP handlers, Kafka headers, and ML inference execution spans. |
 | **Metrics & Monitoring** | **Prometheus v2.51.2** <br /> **Grafana 10.4.2** | Time-series metrics scraping and visual dashboards for latency histograms, ingest TPS, consumer lag, and WebSocket connection counts. |
 | **Containerization** | **Docker + Docker Compose v2** | Complete multi-container local production stack orchestration (`postgres`, `redis`, `zookeeper`, `kafka`, `jaeger`, `prometheus`, `grafana`, `api-server`, `ml-worker`, `dashboard`). |
@@ -143,7 +143,7 @@ Aegis delivers a complete, production-grade feature set organized across five co
 
 ## 5. System Architecture
 
-Aegis is architected as an asynchronous, event-driven pipeline designed to decouple sub-millisecond transaction ingestion from intensive machine learning inference. Below is the end-to-end data flow and structural layout of the system:
+Aegis is architected as an asynchronous, event-driven pipeline designed to decouple transaction ingestion from intensive machine learning inference. Below is the end-to-end data flow and structural layout of the system:
 
 ![Architecture Diagram](Aegis%20-%20High%20Level%20Architecture%20Diagram.png)
 
@@ -151,12 +151,12 @@ Aegis is architected as an asynchronous, event-driven pipeline designed to decou
 
 ### End-to-End Transaction Lifecycle
 
-#### Phase 1: Sub-Millisecond Ingestion, Rules & Atomic ACID Persistence (Sub-5ms Ingest SLA)
+#### Phase 1: Ingestion, rules and atomic persistence
 1. **Webhook Reception:** Bank core payment systems push structured transaction JSON payloads to `POST /api/v1/ingest/transactions`.
-2. **Rate Limit & Velocity Validation:** The Go ingestor validates the API key against a Redis 7 token-bucket rate limiter in `<1ms`. If the bucket is exhausted, it returns `429 Too Many Requests` with an RFC-compliant `Retry-After` header.
+2. **Rate limiting.** The ingest route uses Redis to count requests per `X-Bank-API-Key` in a fixed window of 1,000 requests per minute.
 3. **Synchronous Rule Evaluation:** The payload is evaluated against deterministic rules in-memory, immediately determining the base action (`block`, `flag`, or `pass`) and setting the initial transaction status (`auto_blocked`, `escalated`, or `pending`).
 4. **Atomic Outbox Write (Unconditional Relay):** Using a single ACID PostgreSQL transaction (`pgx/v5`), the server commits the transaction row with its rule-assigned status and *always* simultaneously writes an event payload into `outbox_events`. There is no `skipML` logic.
-5. **Immediate Decoupled Response:** The server acknowledges the request with an HTTP `202 Accepted` status code in **under 5 milliseconds**, ensuring bank payment checkouts never block waiting for ML inference.
+5. **Acknowledgement.** HTTP `202 Accepted` confirms ingestion. Read the transaction status separately for the fraud decision.
 
 #### Phase 2: Event Streaming & Asynchronous XGBoost Inference
 6. **Outbox Poller Publication:** A dedicated background goroutine continuously polls the `outbox_events` table for unpublished rows, publishing each event to Apache Kafka topic `transactions.raw` while injecting W3C `traceparent` OpenTelemetry trace context into the Kafka message headers.
@@ -195,7 +195,7 @@ Aegis is architected as an asynchronous, event-driven pipeline designed to decou
 
 #### 5. Asynchronous Non-Blocking Inference (`202 Accepted` Decoupling)
 - **Decision:** Never block the REST ingestor HTTP request while waiting for ML model inference.
-- **Rationale:** Synchronous ML scoring in the ingest request path couples merchant checkout conversion to data science model latency. By returning `202 Accepted` in `<5ms` immediately after DB commit, ingestion throughput scales independently of ML worker inference latency.
+- **Rationale:** Synchronous ML scoring in the ingest request path couples merchant checkout conversion to data science model latency. By returning `202 Accepted` after DB commit, ingestion throughput scales independently of ML worker inference latency.
 
 #### 6. OpenTelemetry Context Propagation via Kafka Message Headers
 - **Decision:** Propagate W3C `traceparent` OpenTelemetry trace identifiers across Kafka message headers between Go and Python.
@@ -719,7 +719,7 @@ All endpoints are versioned under `/api/v1/`. Protected endpoints require `Autho
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/v1/ingest/transactions` | API Key (`X-API-Key`) | Ingest a raw transaction event; returns `202 Accepted` in <5ms |
+| `POST` | `/api/v1/ingest/transactions` | API Key (`X-Bank-API-Key`) | Ingest a raw transaction event and return `202 Accepted` |
 
 **Request Body:**
 ```json
@@ -972,7 +972,27 @@ The mock script generates realistic transaction payloads with varied merchant ca
 
 ## 18. Testing
 
-Aegis maintains separate unit test suites for the Go API service and the Python ML worker.
+### Automated test results
+
+Local run on 24 December 2026 at [4ba4855](https://github.com/Sayantan-dev1003/Aegis/commit/4ba48551687273fb502df819acabdf57962c479b). **94 passed, 1 failed** across both suites, counting top-level Go tests once.
+
+| Scope | Passed | Failed | Coverage |
+|---|---:|---:|---|
+| Go API, all packages | 48 | 0 | 1.5% of statements |
+| Python ML worker, `app` | 46 | 1 | 55% of statements |
+
+The 48 Go tests include 20 service, 16 validator and 12 middleware tests. Three nested subtests also passed. Coverage across just these three packages was 6.8%. The full API includes packages without tests.
+
+The failing Python test, `tests/test_features.py::TestSchemaValidatorNaN::test_all_nan_column_raises`, expects a schema error. The validator allows the column through for XGBoost to handle missing values. The expected behavior needs clarification.
+
+Run from the repository root after installing dependencies and `pytest-cov`:
+
+```bash
+(cd services/api && go test -count=1 -coverprofile=coverage.out ./... && go tool cover -func=coverage.out)
+(cd services/ml-worker && python -m pytest tests --cov=app --cov-report=term -q)
+```
+
+See [pipeline measurements](#23-performance-benchmarks) for tests with real dependencies.
 
 ### Go Unit Tests
 
@@ -1004,6 +1024,8 @@ make test
 
 ### Integration Testing
 
+> **Local setup warning.** The plaintext Go producer crashed on the first publish in this run. In `services/api/internal/kafka/producer.go`, a nil `*kafka.Transport` is assigned to the writer's transport interface when no username is configured. Check [recovery observations](#failure-and-recovery-observations) before using the Compose example. Confirm that the Kafka topics exist before starting the worker.
+
 For full end-to-end integration testing, use the mock transaction script against a running Docker Compose stack:
 
 ```bash
@@ -1031,7 +1053,7 @@ The Go API Server exposes a `/metrics` endpoint on port `9091` in Prometheus tex
 |---|---|---|
 | `aegis_transactions_ingested_total` | Counter | Total transactions ingested, labeled by `status` (pending, auto_blocked, escalated) |
 | `aegis_fraud_score_histogram` | Histogram | Distribution of ML fraud probability scores (buckets: 0.1 to 1.0) |
-| `aegis_ml_inference_duration_seconds` | Histogram | End-to-end ML inference latency from Kafka consume to scored event publish |
+| `ml_inference_latency_seconds` | Histogram | Python worker time through the prediction decision, excluding SHAP and publishing |
 | `aegis_kafka_consumer_lag` | Gauge | Current Kafka consumer group lag per topic partition |
 | `aegis_ws_connections_active` | Gauge | Number of active WebSocket analyst connections |
 | `aegis_ingest_duration_seconds` | Histogram | HTTP handler latency for `POST /api/v1/ingest/transactions` |
@@ -1178,23 +1200,33 @@ Audit logs are **append-only** — no UPDATE or DELETE operations are ever execu
 
 ## 23. Performance Benchmarks
 
-The following benchmarks were measured on a local Docker Compose stack running on an 8-core development machine (Intel i7, 32 GB RAM).
+### Local load and pipeline results
 
-| Benchmark | Result |
+| Scenario | HTTP 202 | Acceptance TPS | API P95 | Worker P95 | Decision P95 | Completion TPS |
+|---|---:|---:|---:|---:|---:|---:|
+| Paced at 0.8 requests/s | 30/30 | 0.83 | 40.89 ms | 885.32 ms | 10.46 s | 0.67 |
+| Burst with 10 concurrent clients | 40/40 | 281.86 | 87.43 ms | 655.57 ms | 42.50 s | 0.94 |
+
+The API acknowledged the 40-request burst in 142 ms. The final database decision arrived after 42.62 s. **281.86 TPS measures burst acceptance only.** The outbox poller publishes sequentially using synchronous writes. The 500 ms poll interval and the Kafka writer's default one-second batch timeout are worth profiling alongside worker processing time.
+
+### Measurement method
+
+Run on 24 December 2026 at [4ba4855](https://github.com/Sayantan-dev1003/Aegis/commit/4ba48551687273fb502df819acabdf57962c479b). One local Go 1.26.4 API and one Python 3.12 worker used the repository's model artifacts, PostgreSQL 17.12, Redis 8.0.2 and Kafka 3.9.1 (one partition per topic). All ran as native processes on a shared Codex host. The API used SASL/TLS and the worker used the same broker's loopback plaintext listener. Synthetic Case 1 purchases from `scripts/mock_transactions.py` used migrated test accounts and unique external IDs. No external traffic or live customer data was used.
+
+- **API latency** runs from the HTTP client call to HTTP 202. Acceptance TPS divides successful requests by the interval from first send to last acknowledgement.
+- **Decision latency** runs from the same send time to the first observed committed ML decision in PostgreSQL (`risk_source = 'ml'`, non-pending status). A concurrent observer polled with a 10 ms sleep between queries. This includes queueing and observation delay, and excludes dashboard delivery. Completion TPS divides decisions by elapsed time from first send through the last observed decision.
+- **Worker latency** uses `latency_ms` from `transactions.scored`. This includes feature preparation, prediction and decision logic. SHAP and Kafka publishing occur after the timer stops.
+- P95 uses nearest rank within each run. Concurrency counts client request slots sharing one test key. Each scenario ran once. These short runs do not establish capacity or a production SLA.
+
+### Failure and recovery observations
+
+| Scenario | Observation |
 |---|---|
-| **Ingest endpoint p50 latency** | ~2ms |
-| **Ingest endpoint p99 latency** | ~8ms |
-| **Max sustained ingest throughput** | ~1,200 TPS (with rate limiter at 1,000 RPS) |
-| **ML inference latency (XGBoost, p50)** | ~6ms |
-| **ML inference latency (XGBoost, p99)** | ~18ms |
-| **SHAP computation (8 features, p50)** | ~4ms |
-| **End-to-end latency (ingest → WebSocket alert)** | ~180–400ms |
-| **Kafka consumer lag under 100 TPS** | <5 messages |
-| **PostgreSQL write throughput (transactions table)** | ~800 rows/sec |
-| **WebSocket broadcast latency (50 connected clients)** | <10ms |
+| Worker paused | Paused the Python process before sending 10 requests with five clients. All 10 returned HTTP 202. Five seconds after the last acknowledgement, no decision was visible. After resuming the process, the first decision appeared in 1.22 s and all 10 completed in 10.29 s. |
+| Output reconciliation | The 10 accepted IDs matched 10 distinct Kafka scored messages and 10 persisted results. No missing IDs or duplicate outputs were observed. This checks visible results, not repeated internal attempts or exactly-once delivery. |
+| API crash during initial smoke test | With no Kafka username, the Go API accepted five requests and then panicked in `kafka-go.Transport.grabPool`. All five events remained unpublished in PostgreSQL. Restarting the unmodified API against a fresh broker with SASL/TLS and the same database recovered all five IDs. |
 
-> [!NOTE]
-> End-to-end latency (ingest to WebSocket alert) includes: ingest HTTP round-trip + outbox poll interval (up to 100ms) + Kafka produce/consume + ML inference + SHAP + result consume + DB update + WebSocket broadcast.
+Across the smoke, paced, burst and pause runs, the final broker contained 85 raw messages, 85 scored messages and zero DLQ messages. PostgreSQL contained 85 distinct results and zero unpublished outbox events. All synthetic purchases were approved. These tests measure execution and recovery, not classification quality. A process pause does not test crash replay or broker failover.
 
 ---
 
@@ -1262,10 +1294,12 @@ export JWT_ACCESS_TTL=15m        # Shorter access token TTL for production
 
 ## 26. Known Limitations
 
+See the [observed plaintext producer crash](#failure-and-recovery-observations) and the [failing NaN validation test](#automated-test-results).
+
 | Limitation | Details |
 |---|---|
 | **Single Kafka Partition Per Topic** | The local development setup uses 1 partition per topic. In production, increase partition count for parallel ML Worker consumer scaling. |
-| **Outbox Poll Interval** | The Transactional Outbox poller has a configurable poll interval (default ~100ms). This introduces a ~100ms latency floor for Kafka event publish after DB commit. |
+| **Outbox publication** | The poller ticks every 500 ms and publishes synchronously in sequence. The Kafka writer defaults to a one-second batch timeout. This can add substantial queueing delay under bursts. |
 | **Model Training Requires Historical Labels** | The XGBoost model requires a labeled dataset with confirmed fraud/non-fraud labels. Without analyst review feedback, retraining accuracy degrades over time. |
 | **No Native Kafka Authentication** | The local Kafka setup uses `PLAINTEXT` listeners without SASL/SSL authentication. Production deployments must enable Kafka mutual TLS or SASL_SCRAM. |
 | **In-Memory WebSocket Hub** | The Go WebSocket hub is in-memory. Running multiple API server replicas behind a load balancer requires a shared pub/sub layer (e.g., Redis pub/sub) for broadcast fan-out. |
