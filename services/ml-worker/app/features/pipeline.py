@@ -226,11 +226,7 @@ class FeaturePipeline:
             # 5. Select — apply boolean mask; use mask to index encoded column names directly
             if hasattr(self.feature_selector, "feature_names_in_"):
                 sel_cols = list(self.feature_selector.feature_names_in_)
-                # Ensure df_encoded columns exactly match what the selector expects
-                for c in sel_cols:
-                    if c not in df_encoded.columns:
-                        df_encoded[c] = np.nan
-                df_for_selector = df_encoded[sel_cols].copy()
+                df_for_selector = df_encoded.reindex(columns=sel_cols)
             else:
                 df_for_selector = df_encoded.copy()
                 
