@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"strings"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/sasl"
@@ -21,7 +22,7 @@ type Producer struct {
 func NewProducer(brokers, username, password, saslMechanism string) *Producer {
 	brokerList := strings.Split(brokers, ",")
 
-	var transport *kafka.Transport
+	var transport kafka.RoundTripper
 	if username != "" {
 		var mechanism sasl.Mechanism
 		if strings.ToUpper(saslMechanism) == "SCRAM-SHA-256" || strings.ToUpper(saslMechanism) == "SCRAM-SHA-512" {
@@ -52,6 +53,8 @@ func NewProducer(brokers, username, password, saslMechanism string) *Producer {
 		Balancer:               &kafka.Hash{},
 		AllowAutoTopicCreation: true,
 		Transport:              transport,
+		BatchTimeout:           5 * time.Millisecond,
+		RequiredAcks:           kafka.RequireAll,
 		// Using synchronous writes so we can guarantee delivery before marking as published in the DB.
 	}
 
@@ -59,7 +62,7 @@ func NewProducer(brokers, username, password, saslMechanism string) *Producer {
 }
 
 // Produce publishes a message to the specified topic.
-// With Async=true, this returns immediately and delivery is handled asynchronously.
+
 func (p *Producer) Produce(ctx context.Context, topic string, key []byte, value []byte, headers map[string]string) error {
 	var kafkaHeaders []kafka.Header
 	for k, v := range headers {
@@ -73,7 +76,7 @@ func (p *Producer) Produce(ctx context.Context, topic string, key []byte, value 
 		Headers: kafkaHeaders,
 	}
 
-	return p.writer.WriteMessages(ctx, msg)
+	return p.WriteMessages(ctx, msg)
 }
 
 // PublishRawTransaction publishes a raw transaction to the DLQ requeue topic.
@@ -83,10 +86,15 @@ func (p *Producer) PublishRawTransaction(ctx context.Context, key string, value 
 		Key:   []byte(key),
 		Value: value,
 	}
-	return p.writer.WriteMessages(ctx, msg)
+	return p.WriteMessages(ctx, msg)
 }
 
 // Close gracefully closes the producer.
 func (p *Producer) Close() error {
 	return p.writer.Close()
+}
+
+// WriteMessages waits for broker acknowledgements and preserves per-message errors.
+func (p *Producer) WriteMessages(ctx context.Context, messages ...kafka.Message) error {
+	return p.writer.WriteMessages(ctx, messages...)
 }

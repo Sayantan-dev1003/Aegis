@@ -75,8 +75,7 @@ class SchemaValidator:
         # XGBoost expects float input.  Integer dtypes (int8, int16, int32, int64)
         # produced by memory optimisation should have been cast to float by the
         # encoder, but we guard here explicitly.
-        for col in numeric_df.columns:
-            dtype = numeric_df[col].dtype
+        for col, dtype in numeric_df.dtypes.items():
             if dtype.kind == "i" or dtype.kind == "u":
                 raise SchemaValidationError(
                     f"Column '{col}' has integer dtype {dtype}. "

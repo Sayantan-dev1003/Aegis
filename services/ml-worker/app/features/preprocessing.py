@@ -27,6 +27,22 @@ class Preprocessor:
             fill_dict = dict(zip(num_features, num_stats))
             fill_dict.update(dict(zip(cat_features, cat_stats)))
             
+            # The live consumer builds one row at a time. Avoid hundreds of
+            # pandas column assignments, while retaining native mixed types.
+            if len(df) == 1 and df.columns.is_unique:
+                row = dict(zip(df.columns, next(df.itertuples(index=False, name=None))))
+                for name, value in fill_dict.items():
+                    if name in row and pd.isna(row[name]):
+                        row[name] = value
+                filled = pd.DataFrame([row], columns=df.columns, index=df.index)
+                # Pandas may infer string or widened numeric dtypes during
+                # reconstruction. Use native fill semantics for those columns.
+                changed = df.columns[df.dtypes != filled.dtypes]
+                for name in changed:
+                    original = df[name]
+                    filled[name] = original.fillna(fill_dict[name]) if name in fill_dict else original
+                return filled
+
             # Fill NA in place
             df.fillna(value=fill_dict, inplace=True)
             

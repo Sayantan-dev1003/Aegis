@@ -93,24 +93,25 @@ class TestSchemaValidatorColumnOrder:
 
 
 class TestSchemaValidatorNaN:
-    def test_all_nan_column_raises(self):
-        validator = SchemaValidator(FEATURE_NAMES)
-        df = _valid_df()
-        df["feat_a"] = np.nan
-        with pytest.raises(SchemaValidationError, match="[Nn]aN|null"):
-            validator.validate(df)
+    @pytest.mark.parametrize("required", ["TransactionAmt", "ElapsedWeeks", "SameEmailDomain"])
+    def test_all_nan_column_raises(self, required):
+        columns = [required, "card1_Mean_TransactionAmt"]
+        df = _valid_df(columns)
+        df[required] = np.nan
+        with pytest.raises(SchemaValidationError, match=required):
+            SchemaValidator(columns).validate(df)
+
+    def test_unseen_lookup_key_can_be_missing(self):
+        columns = ["TransactionAmt", "card1_Mean_TransactionAmt"]
+        df = _valid_df(columns)
+        df[columns[1]] = np.nan
+        SchemaValidator(columns).validate(df)
 
     def test_single_nan_value_is_ok(self):
         """A single NaN in one cell of a multi-row df should be allowed
         (the column is NOT entirely NaN, so no SchemaValidationError)."""
-        validator = SchemaValidator(FEATURE_NAMES)
-        # Use 2-row df so that feat_b has one NaN and one valid value
-        df = pd.DataFrame(
-            {col: [float(i + 1), float(i + 2)] for i, col in enumerate(FEATURE_NAMES)},
-            dtype=np.float64,
-        )
-        df.loc[0, "feat_b"] = np.nan
-        # Only one of two rows is NaN — column is NOT entirely NaN
+        validator = SchemaValidator(["TransactionAmt"])
+        df = pd.DataFrame({"TransactionAmt": [np.nan, 12.5]})
         validator.validate(df)  # should not raise
 
 

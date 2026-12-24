@@ -974,16 +974,18 @@ The mock script generates realistic transaction payloads with varied merchant ca
 
 ### Automated test results
 
-Local run on 24 December 2026 at [4ba4855](https://github.com/Sayantan-dev1003/Aegis/commit/4ba48551687273fb502df819acabdf57962c479b). **94 passed, 1 failed** across both suites, counting top-level Go tests once.
+Local run on 24 December 2026 at [5d4c8dd](https://github.com/Sayantan-dev1003/Aegis/commit/5d4c8ddca2e1e756cccc727a6d59e92c9907fef3). **118 passed, 0 failed**, counting each top-level Go test once.
 
-| Scope | Passed | Failed | Coverage |
-|---|---:|---:|---|
-| Go API, all packages | 48 | 0 | 1.5% of statements |
-| Python ML worker, `app` | 46 | 1 | 55% of statements |
+| Scope | Passed | Failed | Statement coverage | Previous |
+|---|---:|---:|---:|---:|
+| Go API, all packages | 64 | 0 | 7.7% | 1.5% |
+| Python ML worker, `app` | 54 | 0 | 56% | 55% |
 
-The 48 Go tests include 20 service, 16 validator and 12 middleware tests. Three nested subtests also passed. Coverage across just these three packages was 6.8%. The full API includes packages without tests.
+Go coverage includes outbox (100%), validator (100%), config (97.4%), middleware (78.8%), Kafka (22.1%) and service (17.8%). Broad API coverage remains low. A separate run with `-coverpkg=./...` measured 9.5% including cross-package calls.
 
-The failing Python test, `tests/test_features.py::TestSchemaValidatorNaN::test_all_nan_column_raises`, expects a schema error. The validator allows the column through for XGBoost to handle missing values. The expected behavior needs clarification.
+For the PostgreSQL integration test, set `AEGIS_TEST_POSTGRES_DSN` to a disposable migrated database. The test clones table definitions into temporary tables, checks all three ML decision paths, rejects duplicate external IDs and checks rollback when an outbox insert fails. It skips without the variable.
+
+The previous NaN test used a placeholder feature. The suite now checks each required feature, permits partial missing values and verifies that unseen lookup keys can remain missing for XGBoost. Single-row imputation is checked against pandas column-wise filling.
 
 Run from the repository root after installing dependencies and `pytest-cov`:
 
@@ -996,7 +998,7 @@ See [pipeline measurements](#23-performance-benchmarks) for tests with real depe
 
 ### Go Unit Tests
 
-Tests cover the `service`, `validator`, and `middleware` packages. They require **no live database or Kafka connection** — all dependencies are mocked via interfaces.
+Use the full command above for all Go packages. The narrower command below runs only the service, validator and middleware packages.
 
 ```bash
 # Run all Go unit tests
@@ -1024,7 +1026,7 @@ make test
 
 ### Integration Testing
 
-> **Local setup warning.** The plaintext Go producer crashed on the first publish in this run. In `services/api/internal/kafka/producer.go`, a nil `*kafka.Transport` is assigned to the writer's transport interface when no username is configured. Check [recovery observations](#failure-and-recovery-observations) before using the Compose example. Confirm that the Kafka topics exist before starting the worker.
+> Create the raw, scored and DLQ topics before starting the worker. Use a disposable database and broker for load and pause tests.
 
 For full end-to-end integration testing, use the mock transaction script against a running Docker Compose stack:
 
@@ -1204,29 +1206,31 @@ Audit logs are **append-only** — no UPDATE or DELETE operations are ever execu
 
 | Scenario | HTTP 202 | Acceptance TPS | API P95 | Worker P95 | Decision P95 | Completion TPS |
 |---|---:|---:|---:|---:|---:|---:|
-| Paced at 0.8 requests/s | 30/30 | 0.83 | 40.89 ms | 885.32 ms | 10.46 s | 0.67 |
-| Burst with 10 concurrent clients | 40/40 | 281.86 | 87.43 ms | 655.57 ms | 42.50 s | 0.94 |
+| Baseline paced | 30/30 | 0.83 | 40.89 ms | 885.32 ms | 10.46 s | 0.67 |
+| Updated paced | 30/30 | 0.83 | 40.91 ms | 538.76 ms | 0.714 s | 0.81 |
+| Baseline burst | 40/40 | 281.86 | 87.43 ms | 655.57 ms | 42.50 s | 0.94 |
+| Updated burst 1 | 40/40 | 79.51 | 308.12 ms | 606.37 ms | 15.67 s | 2.36 |
+| Updated burst 2 | 40/40 | 220.15 | 75.34 ms | 337.04 ms | 10.21 s | 3.71 |
+| Updated burst 3 | 40/40 | 87.87 | 257.59 ms | 499.15 ms | 14.96 s | 2.55 |
 
-The API acknowledged the 40-request burst in 142 ms. The final database decision arrived after 42.62 s. **281.86 TPS measures burst acceptance only.** The outbox poller publishes sequentially using synchronous writes. The 500 ms poll interval and the Kafka writer's default one-second batch timeout are worth profiling alongside worker processing time.
+The paced test submitted 0.8 requests/s. Each burst used ten concurrent clients. The median of three burst decision P95s fell to **14.96 s** from a single baseline of 42.50 s. The API acknowledgement P95 was slower in two of three bursts. Queueing remains significant. The updated build batches synchronous Kafka writes, fetches individual results immediately and reduces per-row imputation work.
+
+Across the final 165 accepted IDs (five warm-ups, 30 paced requests, three bursts of 40 and ten pause-test requests), each ID matched one scored message and one persisted decision. All corresponding outbox events were marked published.
 
 ### Measurement method
 
-Run on 24 December 2026 at [4ba4855](https://github.com/Sayantan-dev1003/Aegis/commit/4ba48551687273fb502df819acabdf57962c479b). One local Go 1.26.4 API and one Python 3.12 worker used the repository's model artifacts, PostgreSQL 17.12, Redis 8.0.2 and Kafka 3.9.1 (one partition per topic). All ran as native processes on a shared Codex host. The API used SASL/TLS and the worker used the same broker's loopback plaintext listener. Synthetic Case 1 purchases from `scripts/mock_transactions.py` used migrated test accounts and unique external IDs. No external traffic or live customer data was used.
+Run on 24 December 2026 at [5d4c8dd](https://github.com/Sayantan-dev1003/Aegis/commit/5d4c8ddca2e1e756cccc727a6d59e92c9907fef3) with baseline [4ba4855](https://github.com/Sayantan-dev1003/Aegis/commit/4ba48551687273fb502df819acabdf57962c479b). One local Go 1.26.4 API and one Python 3.12 worker used the repository's model artifacts, PostgreSQL 17.12, Redis 8.0.2 and Kafka 3.9.1 (one partition per topic). All ran as native processes on a shared Codex host. For the comparison, the API used SASL/TLS and the worker used the same broker's loopback plaintext listener. Synthetic Case 1 purchases from `scripts/mock_transactions.py` used migrated test accounts and unique external IDs. No external traffic or live customer data was used.
 
 - **API latency** runs from the HTTP client call to HTTP 202. Acceptance TPS divides successful requests by the interval from first send to last acknowledgement.
 - **Decision latency** runs from the same send time to the first observed committed ML decision in PostgreSQL (`risk_source = 'ml'`, non-pending status). A concurrent observer polled with a 10 ms sleep between queries. This includes queueing and observation delay, and excludes dashboard delivery. Completion TPS divides decisions by elapsed time from first send through the last observed decision.
 - **Worker latency** uses `latency_ms` from `transactions.scored`. This includes feature preparation, prediction and decision logic. SHAP and Kafka publishing occur after the timer stops.
-- P95 uses nearest rank within each run. Concurrency counts client request slots sharing one test key. Each scenario ran once. These short runs do not establish capacity or a production SLA.
+- P95 uses nearest rank within each run. Concurrency counts client request slots sharing one test key. The baseline had one run per scenario. The new build had three bursts, one paced run and one pause test after five warm-up purchases. These short runs do not establish capacity or a production SLA.
 
 ### Failure and recovery observations
 
-| Scenario | Observation |
-|---|---|
-| Worker paused | Paused the Python process before sending 10 requests with five clients. All 10 returned HTTP 202. Five seconds after the last acknowledgement, no decision was visible. After resuming the process, the first decision appeared in 1.22 s and all 10 completed in 10.29 s. |
-| Output reconciliation | The 10 accepted IDs matched 10 distinct Kafka scored messages and 10 persisted results. No missing IDs or duplicate outputs were observed. This checks visible results, not repeated internal attempts or exactly-once delivery. |
-| API crash during initial smoke test | With no Kafka username, the Go API accepted five requests and then panicked in `kafka-go.Transport.grabPool`. All five events remained unpublished in PostgreSQL. Restarting the unmodified API against a fresh broker with SASL/TLS and the same database recovered all five IDs. |
-
-Across the smoke, paced, burst and pause runs, the final broker contained 85 raw messages, 85 scored messages and zero DLQ messages. PostgreSQL contained 85 distinct results and zero unpublished outbox events. All synthetic purchases were approved. These tests measure execution and recovery, not classification quality. A process pause does not test crash replay or broker failover.
+- **Plaintext broker.** The old Go producer crashed after accepting five requests. With the updated Go producer, the plaintext smoke test completed all five. The entire plaintext run recorded 85 distinct results for 85 accepted transactions, including a worker pause. This separate transport check preceded the final consumer and Python tuning.
+- **Worker pause.** On the final build, the worker was suspended before submitting ten requests with five clients. All ten returned HTTP 202. No decisions were visible five seconds after the last response. After resuming, the first decision appeared in 0.54 s and all ten completed in **4.25 s**, down from 10.29 s. All ten IDs matched one scored message and one persisted result each.
+- **Limits.** These checks measure observable output. They do not prove exactly-once processing, broker failover or crash replay. The synthetic purchases are for timing, not model evaluation.
 
 ---
 
@@ -1294,12 +1298,11 @@ export JWT_ACCESS_TTL=15m        # Shorter access token TTL for production
 
 ## 26. Known Limitations
 
-See the [observed plaintext producer crash](#failure-and-recovery-observations) and the [failing NaN validation test](#automated-test-results).
 
 | Limitation | Details |
 |---|---|
 | **Single Kafka Partition Per Topic** | The local development setup uses 1 partition per topic. In production, increase partition count for parallel ML Worker consumer scaling. |
-| **Outbox publication** | The poller ticks every 500 ms and publishes synchronously in sequence. The Kafka writer defaults to a one-second batch timeout. This can add substantial queueing delay under bursts. |
+| **Outbox publication** | The poller waits 50 ms between successful batches and 500 ms after errors. Writes batch up to 100 events with a 5 ms Kafka batch timeout. If marking a confirmed event fails, it may be published again. |
 | **Model Training Requires Historical Labels** | The XGBoost model requires a labeled dataset with confirmed fraud/non-fraud labels. Without analyst review feedback, retraining accuracy degrades over time. |
 | **No Native Kafka Authentication** | The local Kafka setup uses `PLAINTEXT` listeners without SASL/SSL authentication. Production deployments must enable Kafka mutual TLS or SASL_SCRAM. |
 | **In-Memory WebSocket Hub** | The Go WebSocket hub is in-memory. Running multiple API server replicas behind a load balancer requires a shared pub/sub layer (e.g., Redis pub/sub) for broadcast fan-out. |

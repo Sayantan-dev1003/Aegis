@@ -59,7 +59,7 @@ func NewResultsConsumer(brokers, username, password, saslMechanism string, fraud
 		Brokers:  brokerList,
 		GroupID:  "api-results-consumer",
 		Topic:    "transactions.scored",
-		MinBytes: 10e3, // 10KB
+		MinBytes: 1,    // Deliver a single scored event without waiting for a 10 KB batch.
 		MaxBytes: 10e6, // 10MB
 		Dialer:   dialer,
 	})
